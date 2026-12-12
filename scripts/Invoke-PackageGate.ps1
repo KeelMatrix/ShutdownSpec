@@ -243,7 +243,7 @@ try {
         if ($dependencies.Count -ne 1) { throw "Dependency group '$($group.targetFramework)' must contain exactly one runtime dependency." }
         $dependency = $dependencies[0]
         if ($dependency.id -ne 'Microsoft.Extensions.Hosting') { throw "Unexpected dependency id '$($dependency.id)'." }
-        if ($dependency.version -notmatch '^(?:10\.0\.12|\[10\.0\.12\]|\[10\.0\.12,\s*10\.0\.13\))$') {
+        if ($dependency.version -notmatch '^(?:10\.0\.16|\[10\.0\.16\]|\[10\.0\.16,\s*10\.0\.17\))$') {
             throw "Dependency '$($dependency.id)' has an unsafe or unexpected version range '$($dependency.version)'."
         }
     }

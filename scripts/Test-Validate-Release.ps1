@@ -35,7 +35,7 @@ function New-ScenarioRoot([string]$Name, [string]$SourceRoot, [string]$ParentRoo
         '',
         'dotnet add package KeelMatrix.ShutdownSpec',
         '',
-        '`Microsoft.Extensions.Hosting` 10.0.12'
+        '`Microsoft.Extensions.Hosting` 10.0.16'
     ) -Encoding UTF8
 
     return $scenarioRoot

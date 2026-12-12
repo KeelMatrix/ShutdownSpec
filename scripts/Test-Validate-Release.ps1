@@ -10,39 +10,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Nested PowerShell launch guard self-test faile
 & $launchGuard
 if ($LASTEXITCODE -ne 0) { throw 'Nested PowerShell launch guard failed.' }
 
-function New-ScenarioRoot([string]$Name, [string]$SourceRoot, [string]$ParentRoot) {
-    $scenarioRoot = Join-Path $ParentRoot $Name
-    New-Item -ItemType Directory -Force -Path (Join-Path $scenarioRoot 'src/KeelMatrix.ShutdownSpec') | Out-Null
-
-    foreach ($relativePath in @(
-        'Directory.Build.props',
-        'Directory.Packages.props',
-        'CHANGELOG.md',
-        'src/KeelMatrix.ShutdownSpec/KeelMatrix.ShutdownSpec.csproj'
-    )) {
-        $sourcePath = Join-Path $SourceRoot $relativePath
-        $destinationPath = Join-Path $scenarioRoot $relativePath
-        [IO.File]::Copy($sourcePath, $destinationPath, $true)
-    }
-
-    Set-Content -LiteralPath (Join-Path $scenarioRoot 'README.md') -Value @(
-        '# Validator fixture',
-        '',
-        'dotnet add package KeelMatrix.ShutdownSpec'
-    ) -Encoding UTF8
-    Set-Content -LiteralPath (Join-Path $scenarioRoot 'src/KeelMatrix.ShutdownSpec/README.md') -Value @(
-        '# Validator fixture',
-        '',
-        'dotnet add package KeelMatrix.ShutdownSpec',
-        '',
-        '`Microsoft.Extensions.Hosting` 10.0.16'
-    ) -Encoding UTF8
-
-    return $scenarioRoot
-}
-
-function Invoke-Validator([string]$ValidatorPath, [string]$RepositoryRoot) {
-    $outputLines = Invoke-NestedPwsh -NoProfile -File $ValidatorPath -Tag v0.1.0 -FirstPublicRelease -RepositoryRoot $RepositoryRoot 2>&1
+function Invoke-Validator([string]$Changelog, [string]$Tag = "v$version") {
+    Set-Content -LiteralPath (Join-Path $testRoot 'CHANGELOG.md') -Value $Changelog -Encoding UTF8
+    $outputLines = Invoke-NestedPwsh -NoProfile -File $validatorPath -Tag $Tag -RepositoryRoot $testRoot 2>&1
     $exitCode = $LASTEXITCODE
     return [pscustomobject]@{
         ExitCode = $exitCode
@@ -74,40 +44,36 @@ $testRoot = Join-Path $temporaryParent "shutdownspec-release-validator-$([Guid]:
 New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
 
 try {
-    $passRoot = New-ScenarioRoot 'pass' $sourceRoot $testRoot
-    $passResult = Invoke-Validator $validatorPath $passRoot
-    Assert-Pass 'finalized changelog' $passResult
-
-    $unreleasedRoot = New-ScenarioRoot 'unreleased-entry' $sourceRoot $testRoot
-    $unreleasedPath = Join-Path $unreleasedRoot 'CHANGELOG.md'
-    $unreleasedText = Get-Content -LiteralPath $unreleasedPath -Raw -Encoding UTF8
-    $unreleasedText = $unreleasedText -replace '(?m)^## \[Unreleased\]\r?\n', "## [Unreleased]`n`n- Unreleased note injected for validator regression coverage.`n"
-    Set-Content -LiteralPath $unreleasedPath -Value $unreleasedText -Encoding UTF8 -NoNewline
-    $unreleasedResult = Invoke-Validator $validatorPath $unreleasedRoot
-    Assert-FailsWith 'Unreleased content' $unreleasedResult 'requires an empty [Unreleased] section'
-
-    $plannedRoot = New-ScenarioRoot 'planned-heading' $sourceRoot $testRoot
-    $plannedPath = Join-Path $plannedRoot 'CHANGELOG.md'
-    $plannedText = Get-Content -LiteralPath $plannedPath -Raw -Encoding UTF8
-    $plannedTextBeforeReplacement = $plannedText
-    $plannedText = $plannedText -replace '(?m)^## \[0\.1\.0\] - \d{4}-\d{2}-\d{2}\r?$', '## [0.1.0] - Planned'
-    if ($plannedText -eq $plannedTextBeforeReplacement) {
-        throw 'planned-heading fixture replacement did not apply.'
+    New-Item -ItemType Directory -Path (Join-Path $testRoot 'src/KeelMatrix.ShutdownSpec') | Out-Null
+    foreach ($relativePath in @(
+        'Directory.Build.props',
+        'Directory.Packages.props',
+        'README.md',
+        'src/KeelMatrix.ShutdownSpec/README.md',
+        'src/KeelMatrix.ShutdownSpec/KeelMatrix.ShutdownSpec.csproj'
+    )) {
+        [IO.File]::Copy((Join-Path $sourceRoot $relativePath), (Join-Path $testRoot $relativePath))
     }
-    Set-Content -LiteralPath $plannedPath -Value $plannedText -Encoding UTF8 -NoNewline
-    $plannedResult = Invoke-Validator $validatorPath $plannedRoot
-    Assert-FailsWith 'Planned heading' $plannedResult 'still contains pre-release wording in its heading'
 
-    $remediationRoot = New-ScenarioRoot 'remediation-wording' $sourceRoot $testRoot
-    $remediationPath = Join-Path $remediationRoot 'CHANGELOG.md'
-    $remediationText = Get-Content -LiteralPath $remediationPath -Raw -Encoding UTF8
-    $remediationText = $remediationText.Replace(
-        '- Provides deterministic direct and host-backed lifecycle contracts for `IHostedService` and `BackgroundService` implementations.',
-        '- Fixed a lifecycle completion bug.'
-    )
-    Set-Content -LiteralPath $remediationPath -Value $remediationText -Encoding UTF8 -NoNewline
-    $remediationResult = Invoke-Validator $validatorPath $remediationRoot
-    Assert-FailsWith 'Remediation wording' $remediationResult 'contains remediation-history wording'
+    $version = ([xml](Get-Content -Raw (Join-Path $testRoot 'Directory.Build.props'))).Project.PropertyGroup.Version
+    $heading = "## [$version] - 2026-09-24"
+    $added = "### Added`n`n- Provides shutdown contracts."
+    $initial = "## [Unreleased]`n`n$heading`n`n$added"
+    Assert-Pass 'initial release' (Invoke-Validator $initial)
+    Assert-FailsWith 'initial release changes' (Invoke-Validator ($initial.Replace('### Added', '### Changed'))) 'must contain only an Added section'
+    Assert-FailsWith 'remediation wording' (Invoke-Validator ($initial.Replace('Provides shutdown contracts.', 'Fixed a bug.'))) 'contains remediation-history wording'
+
+    $previous = "## [0.0.1] - 2026-09-23`n`n$added"
+    $changed = "### Changed`n`n- Raises the minimum hosting version."
+    $patch = "## [Unreleased]`n`n$heading`n`n$changed`n`n$previous"
+    Assert-Pass 'subsequent release' (Invoke-Validator $patch)
+    foreach ($final in @($initial, $patch)) {
+        Assert-FailsWith 'unreleased content' (Invoke-Validator ($final.Replace('[Unreleased]', "[Unreleased]`n`n- Pending note."))) 'requires an empty [Unreleased] section'
+        Assert-FailsWith 'planned heading' (Invoke-Validator ($final.Replace($heading, "## [$version] - Planned"))) 'still contains pre-release wording in its heading'
+    }
+    Assert-FailsWith 'empty patch' (Invoke-Validator ($patch.Replace($changed, '### Changed'))) 'has no release notes'
+    Assert-FailsWith 'wrong tag' (Invoke-Validator $patch -Tag v0.0.1) 'does not match tag version'
+    Assert-FailsWith 'missing release entry' (Invoke-Validator $previous) 'must contain exactly one level-two release heading'
 
     Write-Output 'Release validator regression self-test passed.'
 }

@@ -6,7 +6,9 @@ This document is the source of truth for outcome semantics and the supported-pla
 
 ## Supported platforms and dependency boundary
 
-The package is validated on Windows, Linux, and macOS by the repository's public CI matrix. Its dependency/runtime boundary is `Microsoft.Extensions.Hosting` 10.0.16 with `net8.0` and `netstandard2.0` target frameworks. The isolated .NET 8 compatibility fixture separately requests `Microsoft.Extensions.Hosting` 8.0.1; on the validated .NET 8 runtime it loads `Microsoft.Extensions.Hosting.Abstractions` with informational version 8.0.10. That distinction is evidence about the requested package versus the hosting assembly actually executed, not a change to the package dependency boundary. The .NET 10 fixture requests and reports 10.0.16.
+The package is validated on Windows, Linux, and macOS by the repository's public CI matrix. ShutdownSpec 0.1.1 raises the minimum version of `Microsoft.Extensions.Hosting` from 10.0.12 to 10.0.16 for both `net8.0` and `netstandard2.0`. The configuration and logging dependencies use the System.Text.Json package on .NET Standard 2.0 and .NET 8 and 9. On .NET 10 and 11 the shared runtime supplies JSON by default.
+
+The isolated .NET 8 compatibility fixture separately requests `Microsoft.Extensions.Hosting` 8.0.1; on the validated .NET 8 runtime it loads `Microsoft.Extensions.Hosting.Abstractions` with informational version 8.0.10. That distinction is evidence about the requested package versus the hosting assembly actually executed, not a change to the package dependency boundary. The .NET 10 fixture requests and reports 10.0.16.
 
 ## Scenario lifecycle
 

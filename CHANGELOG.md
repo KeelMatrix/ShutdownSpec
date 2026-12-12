@@ -4,6 +4,10 @@ Changes to KeelMatrix.ShutdownSpec are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Raised the minimum `Microsoft.Extensions.Hosting` version from 10.0.12 to 10.0.16 for both `net8.0` and `netstandard2.0`.
+
 ## [0.1.0] - 2026-09-24
 
 ### Added

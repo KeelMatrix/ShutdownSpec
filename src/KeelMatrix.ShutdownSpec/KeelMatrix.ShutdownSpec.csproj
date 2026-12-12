@@ -16,7 +16,7 @@
     <RepositoryUrl>https://github.com/KeelMatrix/ShutdownSpec</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageProjectUrl>https://github.com/KeelMatrix/ShutdownSpec</PackageProjectUrl>
-    <PackageReleaseNotes>Initial release of the deterministic hosted-service shutdown contract harness.</PackageReleaseNotes>
+    <PackageReleaseNotes>Raises the minimum Microsoft.Extensions.Hosting version to 10.0.16 on both target frameworks.</PackageReleaseNotes>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IncludeSymbols>true</IncludeSymbols>

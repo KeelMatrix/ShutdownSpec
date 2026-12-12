@@ -10,6 +10,5 @@
 
   <ItemGroup>
     <PackageReference Include="KeelMatrix.ShutdownSpec" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 </Project>

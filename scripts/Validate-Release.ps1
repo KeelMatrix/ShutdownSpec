@@ -147,7 +147,7 @@ foreach ($reference in @($shippingProject.SelectNodes("//*[local-name()='Package
 $changelogText = Read-RequiredText 'CHANGELOG.md'
 $changelogLines = @($changelogText -split "`r?`n")
 
-if ($FirstPublicRelease) {
+function Assert-EmptyUnreleasedSection {
     $unreleasedHeadingIndexes = @()
     for ($index = 0; $index -lt $changelogLines.Count; $index++) {
         if ($changelogLines[$index] -match '^##[ \t]+\[Unreleased\][ \t]*$') {
@@ -172,10 +172,12 @@ if ($FirstPublicRelease) {
         }
         $unreleasedContentLines = @($unreleasedSectionLines | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         if ($unreleasedContentLines.Count -gt 0) {
-            Fail "initial public release [$tagVersion] requires an empty [Unreleased] section; found release-note content."
+            Fail "release [$tagVersion] requires an empty [Unreleased] section; found release-note content."
         }
     }
 }
+
+Assert-EmptyUnreleasedSection
 
 $releaseHeadingPattern = '^##[ \t]+\[(?<version>\d+\.\d+\.\d+)\](?<suffix>.*)$'
 $targetHeadingIndexes = @()
@@ -230,6 +232,9 @@ $sectionLines = if ($sectionEnd -gt ($targetHeading.Index + 1)) {
 }
 else {
     @()
+}
+if (-not ($sectionLines | Where-Object { $_ -match '^\s*[^#\s]' })) {
+    Fail "CHANGELOG.md release [$tagVersion] has no release notes."
 }
 foreach ($line in $sectionLines) {
     if ($line -match $preReleaseWording) {

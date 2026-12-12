@@ -26,7 +26,7 @@ jobs:
 
       - name: Validate release contract
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/Validate-Release.ps1 -Tag $env:RELEASE_TAG -FirstPublicRelease
+        run: pwsh -NoProfile -File scripts/Validate-Release.ps1 -Tag $env:RELEASE_TAG
 
       - name: Restore
         run: dotnet restore KeelMatrix.ShutdownSpec.sln --configfile NuGet.config

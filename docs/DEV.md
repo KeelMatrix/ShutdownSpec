@@ -45,10 +45,11 @@ The package gate runs scripts/Test-Validate-WebsiteMetadata.ps1 and scripts/Vali
 After the intended `CHANGELOG.md` entry has a final version and date, validate the exact tag contract before creating or pushing that tag:
 
 ```powershell
-pwsh -NoProfile -File scripts/Validate-Release.ps1 -Tag v0.1.0 -FirstPublicRelease
+$version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup.Version
+pwsh -NoProfile -File scripts/Validate-Release.ps1 -Tag "v$version"
 ```
 
-The validator fails closed when the tag, changelog, package version, dependency versions, or README install commands disagree. It also rejects planned/unreleased entries, missing dates, and first-release entries that contain categories other than `Added` or remediation-history wording. The same command runs as the first gate in the tag-scoped release workflow.
+The validator fails closed when the tag, changelog, package version, dependency versions, or README install commands disagree. It rejects notes left under `Unreleased`, planned headings, missing dates and empty release entries. With no earlier version in the changelog, the first release must contain only an `Added` section and cannot describe remediation work. The same command runs as the first gate in the tag-scoped release workflow.
 
 ## Post-publish verification
 
@@ -64,7 +65,7 @@ The shipping project references `Microsoft.CodeAnalysis.PublicApiAnalyzers` unco
 
 ## Package smoke
 
-The smoke project deliberately has no project reference to the library. It runs the documented `BackgroundService` quick start plus packed-artifact controls for an ignored-cancellation service, an early-returning stop with a still-running execution task, delayed completion, delayed fault, and delayed cancellation.
+The .NET 8 and .NET Standard 2.0 smoke projects reference only the built package. The gate checks both library assets and the resolved System.Text.Json dependency through Configuration.Json, Logging.Console and Logging.EventSource. The .NET 8 project runs the documented `BackgroundService` quick start plus packed-artifact controls for an ignored-cancellation service, an early-returning stop with a still-running execution task, delayed completion, delayed fault, and delayed cancellation.
 
 ## Stress and compatibility
 

@@ -5,7 +5,7 @@ param(
     [switch]$ReleaseReadiness,
     [switch]$PngValidationSelfTest,
     [string]$ArtifactRoot,
-    [string]$Version = '0.1.0'
+    [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +25,10 @@ $packagesRoot = Join-Path $gateRoot 'packages'
 $artifactRoot = if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) { Join-Path $gateRoot 'artifacts' } else { [IO.Path]::GetFullPath($ArtifactRoot) }
 $iconPath = Join-Path $repoRoot 'icon.png'
 $packageId = 'KeelMatrix.ShutdownSpec'
-$version = $Version
+$hostingVersion = '10.0.16'
+$buildVersion = ([xml](Get-Content -Raw (Join-Path $repoRoot 'Directory.Build.props'))).Project.PropertyGroup.Version
+if (-not $PSBoundParameters.ContainsKey('Version')) { $Version = $buildVersion }
+if ($Version -ne $buildVersion) { throw "Expected version '$Version' differs from the build version '$buildVersion'." }
 $nupkgName = "$packageId.$version.nupkg"
 $snupkgName = "$packageId.$version.snupkg"
 $sensitivePackageEntryPattern = '(?i)(^|/)(?:.*\.env(?:\..*)?|.*\.(?:pfx|snk|key)|AGENTS\.md|.*(?:secret|credential).*)$'
@@ -243,7 +246,7 @@ try {
         if ($dependencies.Count -ne 1) { throw "Dependency group '$($group.targetFramework)' must contain exactly one runtime dependency." }
         $dependency = $dependencies[0]
         if ($dependency.id -ne 'Microsoft.Extensions.Hosting') { throw "Unexpected dependency id '$($dependency.id)'." }
-        if ($dependency.version -notmatch '^(?:10\.0\.16|\[10\.0\.16\]|\[10\.0\.16,\s*10\.0\.17\))$') {
+        if ($dependency.version -ne $hostingVersion) {
             throw "Dependency '$($dependency.id)' has an unsafe or unexpected version range '$($dependency.version)'."
         }
     }
@@ -253,13 +256,11 @@ try {
         if ($iconMetadata -ne 'icon.png') { throw 'Package icon metadata is not icon.png.' }
         $rootHash = (Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash
         $iconEntry = $nupkg.GetEntry('icon.png')
-        $tempIcon = Join-Path $gateRoot 'icon-check.png'
         $stream = $iconEntry.Open()
-        $file = [IO.File]::Create($tempIcon)
-        try { $stream.CopyTo($file) } finally { $file.Dispose(); $stream.Dispose() }
-        if ((Get-FileHash -LiteralPath $tempIcon -Algorithm SHA256).Hash -ne $rootHash) { throw 'Embedded icon is not byte-identical to the repository icon.' }
-        $bytes = [IO.File]::ReadAllBytes($tempIcon)
-        Assert-PngIconBytes -Bytes $bytes
+        try { $embeddedHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+        finally { $stream.Dispose() }
+        if ($embeddedHash -ne $rootHash) { throw 'Embedded icon is not byte-identical to the repository icon.' }
+        Assert-PngIconBytes -Bytes ([IO.File]::ReadAllBytes($iconPath))
         Write-Host 'Icon checks passed: 512x512, <=200 KB, byte-identical.'
     } elseif ($null -ne $iconMetadata) {
         throw 'Package declares an icon but the repository icon is absent.'
@@ -278,22 +279,39 @@ try {
 }
 finally { $snupkg.Dispose() }
 
+function Assert-ConsumerDependencies([string]$Project, [string]$Framework, [string]$Asset) {
+    $assetsPath = Join-Path (Split-Path $Project) 'obj/project.assets.json'
+    $assets = Get-Content -LiteralPath $assetsPath -Raw | ConvertFrom-Json -AsHashtable
+    $target = $assets.targets[$Framework]
+    if (-not $target -or -not $target["$packageId/$version"] -or
+        -not $target["$packageId/$version"].compile.Contains("lib/$Asset/$packageId.dll")) {
+        throw "The $Framework consumer did not select the shipped $Asset library asset."
+    }
+    $hosting = $target["Microsoft.Extensions.Hosting/$hostingVersion"]
+    foreach ($name in 'Configuration.Json', 'Logging.Console', 'Logging.EventSource') {
+        $id = "Microsoft.Extensions.$name"
+        $provider = $target["$id/$hostingVersion"]
+        if (-not $hosting -or -not $provider -or $hosting.dependencies[$id] -ne $hostingVersion -or
+            $provider.dependencies['System.Text.Json'] -ne $hostingVersion) {
+            throw "Unexpected $Framework dependency path through $id to System.Text.Json."
+        }
+    }
+    if (-not $target["System.Text.Json/$hostingVersion"]) {
+        throw "The $Framework consumer did not resolve System.Text.Json $hostingVersion."
+    }
+    Write-Host "Verified $Asset consumer: Hosting, configuration, logging and System.Text.Json $hostingVersion."
+}
+
 Copy-Item -LiteralPath $nupkgPath -Destination $feedRoot
 $smokeConfig = Join-Path $repoRoot 'tests/PackageSmoke/NuGet.config'
 Invoke-Checked 'dotnet' @('restore', $smokeProject, '--configfile', $smokeConfig, '--packages', $packagesRoot)
+Assert-ConsumerDependencies $smokeProject 'net8.0' 'net8.0'
 Invoke-Checked 'dotnet' @('run', '--project', $smokeProject, '--configuration', $Configuration, '--no-restore')
 
 $netstandardProject = Join-Path $repoRoot 'tests/PackageSmokeNetStandard/PackageSmokeNetStandard.csproj'
 $netstandardConfig = Join-Path $repoRoot 'tests/PackageSmokeNetStandard/NuGet.config'
 Invoke-Checked 'dotnet' @('restore', $netstandardProject, '--configfile', $netstandardConfig, '--packages', $packagesRoot)
 Invoke-Checked 'dotnet' @('build', $netstandardProject, '--configuration', $Configuration, '--no-restore', '--nologo')
-$assetsPath = Join-Path $repoRoot 'tests/PackageSmokeNetStandard/obj/project.assets.json'
-$assets = Get-Content -LiteralPath $assetsPath -Raw | ConvertFrom-Json
-$netstandardTarget = $assets.targets.PSObject.Properties | Where-Object Name -eq '.NETStandard,Version=v2.0' | Select-Object -ExpandProperty Value
-$packageLibrary = $netstandardTarget."$packageId/$version"
-if ($null -eq $packageLibrary -or $null -eq $packageLibrary.compile.PSObject.Properties['lib/netstandard2.0/KeelMatrix.ShutdownSpec.dll']) {
-    throw 'The isolated netstandard2.0 consumer did not select the shipped netstandard2.0 library asset.'
-}
-Write-Host 'Isolated netstandard2.0 consumer passed: lib/netstandard2.0/KeelMatrix.ShutdownSpec.dll selected.'
+Assert-ConsumerDependencies $netstandardProject '.NETStandard,Version=v2.0' 'netstandard2.0'
 
 Write-Host "Package gate passed: $nupkgName, $snupkgName"

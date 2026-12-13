@@ -9,6 +9,7 @@ The repository's public CI matrix validates the Release test suite and package g
 ## Prerequisites
 
 - .NET SDK 8.0.425 or a compatible patch release selected by `global.json`.
+- PowerShell 7 with the built-in `ConvertFrom-Markdown` command.
 - Access to `https://api.nuget.org/v3/index.json` for restore and dependency audit.
 
 ## Focused validation
@@ -49,7 +50,11 @@ $version = ([xml](Get-Content -Raw Directory.Build.props)).Project.PropertyGroup
 pwsh -NoProfile -File scripts/Validate-Release.ps1 -Tag "v$version"
 ```
 
-The validator fails closed when the tag, changelog, package version, dependency versions, or README install commands disagree. It rejects notes left under `Unreleased`, planned headings, missing dates and empty release entries. With no earlier version in the changelog, the first release must contain only an `Added` section and cannot describe remediation work. The same command runs as the first gate in the tag-scoped release workflow.
+The validator fails closed when the tag, changelog, package version, dependency versions, or README install commands disagree. The same command runs as the first gate in the tag-scoped release workflow.
+
+Keep `[Unreleased]` empty. In `CHANGELOG.md`, give the target version exactly one level-two heading in the form `## [X.Y.Z] - YYYY-MM-DD` with a valid date no later than today in UTC. Include visible release notes. Category headings, comments, empty bullets and placeholders do not count. Remove draft wording and publication holds even when the entry also has finished notes. The validator checks rendered Markdown, including formatted headings and text split across lines.
+
+With no earlier version in the changelog, the first release must contain only an `Added` section and cannot describe remediation work. Later releases can use categories such as `Changed` and `Fixed`. Run `pwsh -NoProfile -File scripts/Test-Validate-Release.ps1` to exercise the release checks locally.
 
 ## Post-publish verification
 

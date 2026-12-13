@@ -67,6 +67,9 @@ try {
     $changed = "### Changed`n`n- Raises the minimum hosting version."
     $patch = "## [Unreleased]`n`n$heading`n`n$changed`n`n$previous"
     Assert-Pass 'subsequent release' (Invoke-Validator $patch)
+    $fixed = "### Fixed`n`n- Fixed **shutdown** reporting for hosted services."
+    Assert-Pass 'subsequent fix' (Invoke-Validator ($patch.Replace($changed, $fixed)))
+    Assert-Pass 'multiple categories' (Invoke-Validator ($patch.Replace($changed, "$changed`n`n$fixed")))
     foreach ($final in @($initial, $patch)) {
         Assert-FailsWith 'unreleased content' (Invoke-Validator ($final.Replace('[Unreleased]', "[Unreleased]`n`n- Pending note."))) 'requires an empty [Unreleased] section'
         Assert-FailsWith 'planned heading' (Invoke-Validator ($final.Replace($heading, "## [$version] - Planned"))) 'still contains pre-release wording in its heading'
@@ -74,6 +77,38 @@ try {
     Assert-FailsWith 'empty patch' (Invoke-Validator ($patch.Replace($changed, '### Changed'))) 'has no release notes'
     Assert-FailsWith 'wrong tag' (Invoke-Validator $patch -Tag v0.0.1) 'does not match tag version'
     Assert-FailsWith 'missing release entry' (Invoke-Validator $previous) 'must contain exactly one level-two release heading'
+
+    foreach ($duplicate in @(
+        "## [$version] - Planned", "## **[$version]** - 2026-09-24", "  ## _[$version]_ - 2026-09-24",
+        "## [$version](https://example.com) - 2026-09-24", "## [v$version] - 2026-09-24"
+    )) {
+        $repeated = $patch.Replace($heading, "$heading`n`n$fixed`n`n$duplicate")
+        Assert-FailsWith "duplicate $duplicate" (Invoke-Validator $repeated) 'must contain exactly one level-two release heading'
+    }
+    foreach ($date in @('', '2026-09-24 2026-09-25')) {
+        Assert-FailsWith "date '$date'" (Invoke-Validator ($patch.Replace('2026-09-24', $date))) 'exactly one ISO release date'
+    }
+    Assert-FailsWith 'invalid date' (Invoke-Validator ($patch.Replace('2026-09-24', '2026-02-29'))) 'is invalid'
+    Assert-FailsWith 'future date' (Invoke-Validator ($patch.Replace('2026-09-24', '9999-12-31'))) 'in the future'
+
+    foreach ($empty in @(
+        '-', '- ...', '- &nbsp;', '<!-- awaiting notes -->', "<!--`n- Hidden text.`n-->",
+        '[ref]: https://example.com', '<span hidden>Hidden note</span>'
+    )) {
+        $notes = $patch.Replace($changed, "### Changed`n`n$empty")
+        Assert-FailsWith "empty note '$empty'" (Invoke-Validator $notes) 'has no release notes'
+    }
+    foreach ($unfinished in @(
+        '- Not yet released.', '- Not released.', '- Not yet published.', "- Not yet`npublished.",
+        '- **Unre**leased', '- Not-yet-released', '- Do not publish.', '- TODO', '- TBD', '- None', '- **N/A**', '- No changes.'
+    )) {
+        $notes = $patch.Replace($changed, "### Changed`n`n$unfinished")
+        Assert-FailsWith "unfinished note '$unfinished'" (Invoke-Validator $notes) 'contains pre-release wording'
+    }
+    foreach ($hold in @('**DO NOT RELEASE**', "**Do not**`n_publish_.", 'On hold', 'HOLD: awaiting approval', '- TODO: add details')) {
+        $notes = $patch.Replace($changed, "$changed`n`n$hold")
+        Assert-FailsWith "hold beside real notes '$hold'" (Invoke-Validator $notes) 'contains pre-release wording'
+    }
 
     Write-Output 'Release validator regression self-test passed.'
 }

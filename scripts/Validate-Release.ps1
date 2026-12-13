@@ -144,13 +144,28 @@ foreach ($reference in @($shippingProject.SelectNodes("//*[local-name()='Package
     }
 }
 
-$changelogText = Read-RequiredText 'CHANGELOG.md'
-$changelogLines = @($changelogText -split "`r?`n")
+function Get-ChangelogLines([string]$Markdown) {
+    # Use PowerShell's Markdown renderer so emphasis, links and comments cannot
+    # disguise headings or split words. Keep heading levels for section checks.
+    $html = (ConvertFrom-Markdown -InputObject $Markdown).Html
+    $html = $html -replace '(?s)<!--.*?(?:-->|\z)', ''
+    $html = $html -replace '(?s)<(script|style|template)\b[^>]*>.*?</\1>', ''
+    $html = $html -replace '(?s)<(\w+)\b[^>]*(?:\shidden\b|display:\s*none|visibility:\s*hidden)[^>]*>.*?</\1>', ''
+    $html = $html -replace '<br\s*/?>', ' '
+    foreach ($line in $html -split '\r?\n') {
+        # Only rendered headings can delimit releases, never text in code blocks.
+        $prefix = if ($line -match '^<h([1-6])\b') { '#' * [int]$Matches[1] } else { '' }
+        $text = [Net.WebUtility]::HtmlDecode(($line -replace '<[^>]+>', ''))
+        $prefix + ' ' + ($text.Normalize([Text.NormalizationForm]::FormKC) -replace '\p{Cf}', '').Trim()
+    }
+}
+
+$changelogLines = @(Get-ChangelogLines (Read-RequiredText 'CHANGELOG.md'))
 
 function Assert-EmptyUnreleasedSection {
     $unreleasedHeadingIndexes = @()
     for ($index = 0; $index -lt $changelogLines.Count; $index++) {
-        if ($changelogLines[$index] -match '^##[ \t]+\[Unreleased\][ \t]*$') {
+        if ($changelogLines[$index] -match '^## (?:\[Unreleased\]|Unreleased)$') {
             $unreleasedHeadingIndexes += $index
         }
     }
@@ -179,7 +194,9 @@ function Assert-EmptyUnreleasedSection {
 
 Assert-EmptyUnreleasedSection
 
-$releaseHeadingPattern = '^##[ \t]+\[(?<version>\d+\.\d+\.\d+)\](?<suffix>.*)$'
+# Count alternate labels as well, including links whose brackets disappear
+# when rendered. The single target heading must use the release format.
+$releaseHeadingPattern = '^## (?<label>\[?[vV]?(?<version>\d+\.\d+\.\d+)\]?)(?![\d.])(?<suffix>.*)$'
 $targetHeadingIndexes = @()
 $releaseRecords = @()
 for ($index = 0; $index -lt $changelogLines.Count; $index++) {
@@ -187,31 +204,40 @@ for ($index = 0; $index -lt $changelogLines.Count; $index++) {
     if ($match.Success) {
         $record = [pscustomobject]@{
             Version = $match.Groups['version'].Value
+            Label = $match.Groups['label'].Value
             Suffix = $match.Groups['suffix'].Value.Trim()
-            Line = $index + 1
             Index = $index
         }
-        $releaseRecords += $record
+        if ($record.Label -eq "[$($record.Version)]") {
+            $releaseRecords += $record
+        }
         if ($record.Version -eq $tagVersion) {
             $targetHeadingIndexes += $record
         }
     }
 }
 
-if ($targetHeadingIndexes.Count -ne 1) {
+if ($targetHeadingIndexes.Count -ne 1 -or $targetHeadingIndexes[0].Label -ne "[$tagVersion]") {
     Fail "CHANGELOG.md must contain exactly one level-two release heading for [$tagVersion]."
 }
 $targetHeading = $targetHeadingIndexes[0]
-$preReleaseWording = '(?i)(?<![A-Za-z])(?:planned|unreleased|unpublished|not[ \t]+(?:yet[ \t]+)?published|not[ \t]+released|to[ \t]+be[ \t]+(?:published|released)|tbd|upcoming|draft|pending|pre[ -]?release)(?![A-Za-z])'
+$preReleaseWording = '(?ix)(?<!\p{L})(?:
+    planned | unreleased | unpublished | upcoming | draft | pending | pre[\s-]?release |
+    tbd | todo | wip | work\s+in\s+progress | placeholder |
+    (?:not\s+(?:yet\s+)?|to\s+be\s+)(?:published|released) |
+    (?:do\s+not|don[\x27\u2019]t|must\s+not)\s+(?:publish|release|ship) |
+    on\s+hold | hold\s*: | hold\s+(?:the\s+)?(?:release|publication) |
+    (?:release|publication)\s+(?:is\s+)?(?:blocked|withheld|hold)
+)(?!\p{L})'
 if ($targetHeading.Suffix -match $preReleaseWording) {
     Fail "CHANGELOG.md release [$tagVersion] still contains pre-release wording in its heading."
 }
 
-$dateMatches = @([regex]::Matches($targetHeading.Suffix, '(?<!\d)(?<date>\d{4}-\d{2}-\d{2})(?!\d)'))
-if ($dateMatches.Count -ne 1) {
+$dateMatch = [regex]::Match($targetHeading.Suffix, '^-\s+(?<date>\d{4}-\d{2}-\d{2})$')
+if (-not $dateMatch.Success) {
     Fail "CHANGELOG.md release [$tagVersion] must contain exactly one ISO release date."
 }
-$dateText = $dateMatches[0].Groups['date'].Value
+$dateText = $dateMatch.Groups['date'].Value
 [DateTime]$releaseDate = [DateTime]::MinValue
 if (-not [DateTime]::TryParseExact($dateText, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$releaseDate)) {
     Fail "CHANGELOG.md release date '$dateText' is invalid."
@@ -233,13 +259,13 @@ $sectionLines = if ($sectionEnd -gt ($targetHeading.Index + 1)) {
 else {
     @()
 }
-if (-not ($sectionLines | Where-Object { $_ -match '^\s*[^#\s]' })) {
-    Fail "CHANGELOG.md release [$tagVersion] has no release notes."
+$sectionText = ($sectionLines -join "`n") -replace '\p{Pd}', ' '
+if ($sectionText -match $preReleaseWording -or
+    $sectionText -match '(?m)^[^\p{L}\p{N}\n]*(?:none|n/a|hold|no changes|no release notes)[^\p{L}\p{N}\n]*$') {
+    Fail "CHANGELOG.md release [$tagVersion] contains pre-release wording or a placeholder."
 }
-foreach ($line in $sectionLines) {
-    if ($line -match $preReleaseWording) {
-        Fail "CHANGELOG.md release [$tagVersion] contains pre-release wording: '$line'."
-    }
+if (-not ($sectionLines | Where-Object { $_ -notmatch '^#' -and $_ -match '\p{L}' })) {
+    Fail "CHANGELOG.md release [$tagVersion] has no release notes."
 }
 
 $versionedReleaseRecords = @($releaseRecords | ForEach-Object {

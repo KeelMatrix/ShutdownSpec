@@ -10,15 +10,7 @@ if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
     $RepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 }
 if ([string]::IsNullOrWhiteSpace($ScratchRoot)) {
-    $ScratchRoot = if (-not [string]::IsNullOrWhiteSpace($env:PAPERCLIP_RUN_SCRATCH_DIR)) {
-        $env:PAPERCLIP_RUN_SCRATCH_DIR
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($env:PAPERCLIP_SCRATCH_DIR)) {
-        $env:PAPERCLIP_SCRATCH_DIR
-    }
-    else {
-        [IO.Path]::GetTempPath()
-    }
+    $ScratchRoot = [IO.Path]::GetTempPath()
 }
 
 $repositoryRootPath = [IO.Path]::GetFullPath($RepositoryRoot)
